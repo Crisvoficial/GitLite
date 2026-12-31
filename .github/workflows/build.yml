@@ -15,7 +15,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Extract newest zip
+      - name: Extract zip if present
         run: |
           ZIP=""
           NEWEST=0
@@ -24,13 +24,15 @@ jobs:
             T=$(git log -1 --format=%ct -- "$f")
             if [ "${T:-0}" -gt "$NEWEST" ]; then NEWEST=$T; ZIP="$f"; fi
           done
-          SRC=$(git log -1 --format=%ct -- app settings.gradle)
-          if [ -n "$ZIP" ] && { [ ! -f settings.gradle ] || [ "$NEWEST" -ge "${SRC:-0}" ]; }; then
+          SRC=$(git log -1 --format=%ct -- app settings.gradle.kts)
+          if [ -n "$ZIP" ] && { [ ! -f settings.gradle.kts ] || [ "$NEWEST" -ge "${SRC:-0}" ]; }; then
             echo "Extrayendo $ZIP"
             unzip -o "$ZIP"
           fi
+          # Borra restos de Gradle en Groovy: Kotlin DSL no puede convivir con ellos
+          rm -f settings.gradle build.gradle app/build.gradle
           echo "Compilando version:"
-          grep versionName app/build.gradle
+          grep -E "versionName|versionCode" app/build.gradle.kts || true
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
