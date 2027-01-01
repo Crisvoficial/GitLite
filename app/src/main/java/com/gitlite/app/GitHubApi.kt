@@ -2,6 +2,14 @@ package com.gitlite.app
 
 import android.util.Base64
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 // Workflow que se crea automáticamente en la rama "build". Solo compila GitLite.zip.
 val BUILD_WORKFLOW_YAML = """name: Build GitLite APK
@@ -36,14 +44,6 @@ jobs:
           name: GitLite-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 """
-import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 class GitHubApi(private val token: String) {
 
