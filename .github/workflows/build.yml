@@ -10,6 +10,9 @@ concurrency:
   group: build-gitlite
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -44,3 +47,12 @@ jobs:
           path: p/app/build/outputs/apk/debug/*.apk
           retention-days: 7
           if-no-files-found: error
+
+      - name: Borrar el zip del repositorio tras compilar
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm -f GitLite.zip
+          git commit -m "Limpiar GitLite.zip tras compilar [skip ci]"
+          git push
