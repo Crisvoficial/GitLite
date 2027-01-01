@@ -11,7 +11,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
-// Workflow que se crea automáticamente en la rama "build". Solo compila GitLite.zip.
+// Workflow que se crea/actualiza en la rama "build". Compila el zip subido (source.zip).
 val BUILD_WORKFLOW_YAML = """name: Build GitLite APK
 on:
   push:
@@ -23,9 +23,9 @@ jobs:
     steps:
       - name: Checkout build branch
         uses: actions/checkout@v4
-      - name: Extraer GitLite.zip
+      - name: Extraer source.zip
         run: |
-          unzip -o GitLite.zip
+          unzip -o source.zip
           rm -f settings.gradle build.gradle app/build.gradle
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -454,6 +454,9 @@ class GitHubApi(private val token: String) {
         return FileContent(path = path, sha = sha, text = String(bytes, StandardCharsets.UTF_8))
     }
 
+    fun listForksRaw(owner: String, repo: String): String =
+        request("GET", "/repos/$owner/$repo/forks?per_page=50&sort=newest")
+
     fun deleteFile(owner: String, repo: String, path: String, branch: String, sha: String) {
         val encPath = encodePath(path)
         val body = JSONObject()
@@ -480,18 +483,25 @@ class GitHubApi(private val token: String) {
         request("POST", "/repos/$owner/$repo/actions/runs/$runId/cancel", JSONObject())
     }
 
-    // Crea la rama "build" (con su workflow) la primera vez. Sube ahí GitLite.zip, no a la rama principal.
+    // Crea la rama "build" (con su workflow) la primera vez. Sube ahí el zip como source.zip, no a la rama principal.
     fun ensureBuildBranch(owner: String, repo: String, baseBranch: String, branch: String) {
+        var exists = true
         try {
             request("GET", "/repos/$owner/$repo/git/ref/heads/$branch")
-            return
-        } catch (e: Exception) { }
-        val sha = JSONObject(request("GET", "/repos/$owner/$repo/git/ref/heads/$baseBranch"))
-            .getJSONObject("object").getString("sha")
-        request("POST", "/repos/$owner/$repo/git/refs",
-            JSONObject().put("ref", "refs/heads/$branch").put("sha", sha))
-        putFile(owner, repo, ".github/workflows/gitlite-build.yml", branch,
-            "Workflow de compilación", BUILD_WORKFLOW_YAML.toByteArray(), null)
+        } catch (e: Exception) {
+            exists = false
+        }
+        if (!exists) {
+            val sha = JSONObject(request("GET", "/repos/$owner/$repo/git/ref/heads/$baseBranch"))
+                .getJSONObject("object").getString("sha")
+            request("POST", "/repos/$owner/$repo/git/refs",
+                JSONObject().put("ref", "refs/heads/$branch").put("sha", sha))
+        }
+        // Siempre actualiza el workflow para que coincida con esta versión de la app
+        val wfPath = ".github/workflows/gitlite-build.yml"
+        val wfSha = tryGetFileSha(owner, repo, wfPath, branch)
+        putFile(owner, repo, wfPath, branch, "Workflow de compilación [skip ci]",
+            BUILD_WORKFLOW_YAML.toByteArray(), wfSha)
     }
 
     fun uploadReleaseMedia(owner: String, repo: String, baseBranch: String, path: String, bytes: ByteArray) {

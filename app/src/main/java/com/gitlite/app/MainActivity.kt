@@ -331,6 +331,23 @@ class MainActivity : Activity() {
         drawerPanel.addView(drawerThemeBtn)
         drawerPanel.addView(accentBtn)
         drawerPanel.addView(langBtn)
+        val fileAppBtn = makeDrawerButton("App para archivos: ${savedFileAppLabel() ?: "preguntar"}") {
+            val label = savedFileAppLabel()
+            if (label == null) {
+                Toast.makeText(this, "Aún no hay app predeterminada", Toast.LENGTH_SHORT).show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("App para archivos")
+                    .setMessage("Siempre se abre con: $label")
+                    .setPositiveButton("Deshacer") { _, _ ->
+                        prefs.filePickerPkg = ""
+                        recreate()
+                    }
+                    .setNegativeButton("Cerrar", null)
+                    .show()
+            }
+        }
+        drawerPanel.addView(fileAppBtn)
         drawerPanel.addView(logoutBtn)
 
         val divider = View(this).apply {
@@ -1114,7 +1131,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private var showingForks = false
+
     override fun onBackPressed() {
+        if (showingForks) {
+            showingForks = false
+            showRepoDetail()
+            return
+        }
         if (currentRepo != null) {
             currentRepo = null
             translateFab?.visibility = View.GONE
@@ -1124,15 +1148,190 @@ class MainActivity : Activity() {
         }
     }
 
+    // Lista de forks del repo; al tocar uno se abre ese repositorio
+    private fun showForksScreen(repo: Repo) {
+        showingForks = true
+        translateFab?.visibility = View.GONE
+        contentHost.removeAllViews()
+        contentHost.addView(makeTopBar("Forks de ${repo.name}", "‹ Atrás") {
+            showingForks = false
+            showRepoDetail()
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
+            addView(list)
+        }
+        contentHost.addView(scroll)
+        list.addView(TextView(this).apply {
+            text = "Cargando forks..."
+            textSize = 13f
+            setTextColor(colTextMuted())
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        })
+        io.execute {
+            try {
+                val arr = org.json.JSONArray(api.listForksRaw(repo.owner, repo.name))
+                val forks = (0 until arr.length()).map { arr.getJSONObject(it) }
+                runOnUiThread {
+                    list.removeAllViews()
+                    if (forks.isEmpty()) {
+                        list.addView(TextView(this).apply {
+                            text = "Nadie ha hecho fork todavía."
+                            textSize = 13f
+                            setTextColor(colTextMuted())
+                            setPadding(dp(4), dp(8), dp(4), dp(8))
+                        })
+                    }
+                    for (f in forks) {
+                        val forkOwner = f.optJSONObject("owner")?.optString("login") ?: continue
+                        val forkName = f.optString("name")
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = makeGlassBg(colGlassCard(), 14)
+                            setPadding(dp(14), dp(12), dp(14), dp(12))
+                            setOnClickListener {
+                                showingForks = false
+                                currentRepo = Repo(
+                                    forkOwner, forkName, f.optString("full_name"),
+                                    f.optString("description"), f.optString("default_branch", "main"),
+                                    f.optBoolean("private"), f.optString("updated_at"), f.optInt("stargazers_count")
+                                )
+                                currentTab = 0
+                                showRepoDetail()
+                            }
+                        }
+                        card.addView(TextView(this).apply {
+                            text = f.optString("full_name")
+                            textSize = 15f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(colTextPrimary())
+                        })
+                        val desc = f.optString("description")
+                        if (desc.isNotBlank() && desc != "null") card.addView(TextView(this).apply {
+                            text = desc
+                            textSize = 12.5f
+                            setTextColor(colTextSecondary())
+                            setPadding(0, dp(4), 0, 0)
+                        })
+                        card.addView(TextView(this).apply {
+                            text = "★ ${f.optInt("stargazers_count")}   ⑂ ${f.optInt("forks_count")}"
+                            textSize = 12f
+                            setTextColor(colTextMuted())
+                            setPadding(0, dp(6), 0, 0)
+                        })
+                        list.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun toggleStar(repo: Repo) {
+        val next = !currentRepoStarred
+        io.execute {
+            try {
+                api.setStarred(repo.owner, repo.name, next)
+                runOnUiThread {
+                    currentRepoStarred = next
+                    showRepoDetail()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun makeChip(label: String, onClick: () -> Unit) = makeGhostButton(label, onClick).apply {
+        textSize = 12f
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(10), 0, dp(10), 0)
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { rightMargin = dp(6) }
+    }
+
+    // Barra superior del repo: ‹, avatar, owner / nombre, url, rama, ⋮ y compartir
+    private fun buildRepoTopBar(repo: Repo): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) }
+
+            addView(makeGhostButton("‹") {
+                currentRepo = null
+                translateFab?.visibility = View.GONE
+                showReposScreen()
+            }.apply { textSize = 22f; minHeight = 0; minimumHeight = 0; setPadding(0, 0, 0, 0) },
+                LinearLayout.LayoutParams(dp(42), dp(42)))
+
+            addView(android.widget.ImageView(this@MainActivity).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                clipToOutline = true
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(accentColor())
+                }
+                io.execute {
+                    try {
+                        val conn = java.net.URL("https://github.com/${repo.owner}.png").openConnection() as java.net.HttpURLConnection
+                        conn.instanceFollowRedirects = true
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 10000
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) runOnUiThread { setImageBitmap(bmp) }
+                    } catch (e: Exception) { }
+                }
+            }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(6) })
+
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+                addView(TextView(this@MainActivity).apply {
+                    text = "${repo.owner} / ${repo.name}"
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colTextPrimary())
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "github.com/${repo.owner}/${repo.name}"
+                    textSize = 11f
+                    setTextColor(colTextMuted())
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+            addView(makeGhostButton("⋮") { openRepoSettings(repo) }.apply {
+                minHeight = 0; minimumHeight = 0; setPadding(0, 0, 0, 0)
+            }, LinearLayout.LayoutParams(dp(38), dp(42)))
+
+            addView(android.widget.ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_share)
+                setColorFilter(colTextPrimary())
+                background = makeGlassBg(colGhostBg(), 12)
+                scaleType = android.widget.ImageView.ScaleType.CENTER
+                setOnClickListener {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "https://github.com/${repo.fullName}")
+                    }, "Compartir"))
+                }
+            }, LinearLayout.LayoutParams(dp(38), dp(42)))
+        }
+    }
+
     private fun showRepoDetail() {
         val repo = currentRepo ?: return showReposScreen()
         translateFab?.visibility = View.VISIBLE
         contentHost.removeAllViews()
-        contentHost.addView(makeTopBar(repo.name, "‹ Atrás") {
-            currentRepo = null
-            translateFab?.visibility = View.GONE
-            showReposScreen()
-        })
+        contentHost.addView(buildRepoTopBar(repo))
 
         // Scrollable body: description card + tabs + content scroll together like GitHub web
         val pageScroll = ScrollView(this).apply {
@@ -1145,88 +1344,61 @@ class MainActivity : Activity() {
         pageScroll.addView(pageCol)
         contentHost.addView(pageScroll)
 
-        // Repo header card
+        // Cabecera del repo (estilo Gemini): título, pills, descripción, chips
         val infoCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeGlassBg(colGlassCard(), 16)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            }
+            background = makeGlassBg(colGlassCard(), 18)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) }
         }
-        val topInfo = LinearLayout(this).apply {
+        val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topInfo.addView(TextView(this).apply {
-            text = "${repo.owner} /\n${repo.name}"
-            textSize = 15f
+        titleRow.addView(TextView(this).apply {
+            text = "${repo.owner} / ${repo.name}"
+            textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(getColor(R.color.text_primary))
+            setTextColor(colTextPrimary())
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         })
-        topInfo.addView(makePill(if (repo.isPrivate) "Privado" else "Público"))
-        topInfo.addView(makeSpacer(dp(6)))
-        topInfo.addView(makePill(repo.defaultBranch))
-        infoCard.addView(topInfo)
+        titleRow.addView(makePill(if (repo.isPrivate) "Privado" else "Público"))
+        titleRow.addView(makeSpacer(dp(6)))
+        titleRow.addView(makePill(repo.defaultBranch))
+        infoCard.addView(titleRow)
 
-        val descRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, 0)
-        }
-        var descExpanded = false
         repoDescTv = TextView(this).apply {
             text = if (isTranslated && !translatedDesc.isNullOrBlank()) translatedDesc else repo.description.ifBlank { "Sin descripción" }
-            textSize = 13.5f
+            textSize = 14f
             setLineSpacing(dp(3).toFloat(), 1f)
             setTextColor(colTextSecondary())
-            maxLines = 2
+            maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             setOnClickListener {
-                descExpanded = !descExpanded
-                maxLines = if (descExpanded) Int.MAX_VALUE else 2
-                ellipsize = if (descExpanded) null else android.text.TextUtils.TruncateAt.END
+                maxLines = if (maxLines == 3) Int.MAX_VALUE else 3
+                ellipsize = if (maxLines == 3) android.text.TextUtils.TruncateAt.END else null
             }
         }
-        descRow.addView(repoDescTv)
-        val starBtn = makeGhostButton(if (currentRepoStarred) "★" else "☆") {
-            val next = !currentRepoStarred
-            io.execute {
-                try {
-                    api.setStarred(repo.owner, repo.name, next)
-                    runOnUiThread {
-                        currentRepoStarred = next
-                        Toast.makeText(this, if (next) "Marcado con estrella" else "Estrella quitada", Toast.LENGTH_SHORT).show()
-                        showRepoDetail()
-                    }
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }.apply {
-            setPadding(0, 0, 0, 0)
-            minimumWidth = 0
-            minimumHeight = 0
-            if (currentRepoStarred) setTextColor(getColor(R.color.warning))
-        }
-        descRow.addView(starBtn, LinearLayout.LayoutParams(dp(42), dp(38)))
-        descRow.addView(makeGhostButton("⋯") { openRepoSettings(repo) }.apply {
-            setPadding(0, 0, 0, 0)
-            minimumWidth = 0
-            minimumHeight = 0
-        }, LinearLayout.LayoutParams(dp(42), dp(38)))
-        if (repo.owner == prefs.userLogin) {
-            descRow.addView(makeSpacer(dp(6)))
-            descRow.addView(makeEditIconButton { promptEditDescription(repo) })
-        }
-        infoCard.addView(descRow)
+        infoCard.addView(repoDescTv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+
         val aboutBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         infoCard.addView(aboutBox)
         loadAbout(repo, aboutBox)
+
+        val chips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        val info = repoInfo[repo.fullName]
+        chips.addView(makeChip((if (currentRepoStarred) "★ " else "☆ ") + "${repo.stars} Star") { toggleStar(repo) })
+        chips.addView(makeChip("👁 ${info?.optInt("subscribers_count") ?: 0} Watching") {})
+        chips.addView(makeChip("⑂ ${info?.optInt("forks_count") ?: 0} Forks") { showForksScreen(repo) })
+        if (repo.owner == prefs.userLogin) {
+            chips.addView(makeSpacer(dp(6)))
+            chips.addView(makeChip("✎ Editar") { promptEditDescription(repo) })
+        }
+        infoCard.addView(chips)
         pageCol.addView(infoCard)
 
         // Tabs: Archivos | Releases | Actions (| Subir solo si es propio)
@@ -1240,16 +1412,16 @@ class MainActivity : Activity() {
             }
         }
         labels.forEachIndexed { idx, label ->
-            val btn = if (currentTab == idx) {
-                makePrimaryButton(label) {
-                    currentTab = idx
-                    showRepoDetail()
+            val btn = makeGhostButton(label) {
+                currentTab = idx
+                showRepoDetail()
+            }
+            if (currentTab == idx) {
+                btn.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor((accentColor() and 0x00FFFFFF) or 0x2E000000)
                 }
-            } else {
-                makeGhostButton(label) {
-                    currentTab = idx
-                    showRepoDetail()
-                }
+                btn.setTextColor(accentColor())
             }
             btn.textSize = 12f
             val iconRes = when (label) {
@@ -1259,7 +1431,7 @@ class MainActivity : Activity() {
                 else -> R.drawable.ic_tab_upload
             }
             val icon = getDrawable(iconRes)!!.mutate()
-            icon.setTint(if (currentTab == idx) 0xFFFFFFFF.toInt() else colTextSecondary())
+            icon.setTint(if (currentTab == idx) accentColor() else colTextSecondary())
             btn.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
             btn.compoundDrawablePadding = dp(2)
             btn.gravity = Gravity.CENTER
@@ -1805,6 +1977,69 @@ class MainActivity : Activity() {
             .trim()
     }
 
+    private val mediaImgRx = Regex("\\.(png|jpe?g|gif|webp)(\\?|$)", RegexOption.IGNORE_CASE)
+    private val mediaVidRx = Regex("\\.(mp4|webm|mov|3gp)(\\?|$)", RegexOption.IGNORE_CASE)
+    private val mdLinkRx = Regex("(!?)\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)")
+
+    private fun isMediaLink(m: MatchResult): Boolean {
+        val url = m.groupValues[3]
+        return m.groupValues[1] == "!" || m.groupValues[2].startsWith("▶") ||
+            mediaImgRx.containsMatchIn(url) || mediaVidRx.containsMatchIn(url)
+    }
+
+    // github.com/.../blob/rama/ruta?raw=true -> URL directa de imagen
+    private fun toDirectImageUrl(url: String): String {
+        if (url.startsWith("https://github.com/") && url.contains("/blob/")) {
+            return url.replace("https://github.com/", "https://raw.githubusercontent.com/")
+                .replace("/blob/", "/").replace("?raw=true", "")
+        }
+        return url
+    }
+
+    // Muestra el texto de la release y debajo sus imágenes y botones de video, como en GitHub
+    private fun addReleaseBody(card: LinearLayout, body: String) {
+        val media = mdLinkRx.findAll(body).filter { isMediaLink(it) }.toList()
+        var text = body
+        for (m in media) text = text.replace(m.value, "")
+        text = text.replace(Regex("\\n{3,}"), "\n\n").trim()
+        if (text.isNotEmpty()) card.addView(TextView(this).apply {
+            this.text = text.take(600)
+            textSize = 12.5f
+            setTextColor(colTextSecondary())
+            setPadding(0, dp(6), 0, dp(6))
+        })
+        for (m in media) {
+            val url = m.groupValues[3]
+            val isVideo = m.groupValues[2].startsWith("▶") || mediaVidRx.containsMatchIn(url)
+            val lp = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
+            if (isVideo) {
+                card.addView(makeGhostButton("▶ Ver video") {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }, lp)
+            } else {
+                val iv = android.widget.ImageView(this).apply {
+                    adjustViewBounds = true
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(colGlassCard())
+                }
+                card.addView(iv, lp)
+                io.execute {
+                    try {
+                        val conn = java.net.URL(toDirectImageUrl(url)).openConnection() as java.net.HttpURLConnection
+                        conn.instanceFollowRedirects = true
+                        conn.connectTimeout = 10000
+                        conn.readTimeout = 15000
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        runOnUiThread { if (bmp != null) iv.setImageBitmap(bmp) else iv.visibility = View.GONE }
+                    } catch (e: Exception) {
+                        runOnUiThread { iv.visibility = View.GONE }
+                    }
+                }
+            }
+        }
+    }
+
     private fun loadReleasesTab(repo: Repo, host: LinearLayout) {
         host.removeAllViews()
         val isOwner = repo.owner == prefs.userLogin
@@ -1873,14 +2108,7 @@ class MainActivity : Activity() {
                             setPadding(0, dp(3), 0, 0)
                         })
 
-                        if (rel.body.isNotBlank()) {
-                            card.addView(TextView(this).apply {
-                                text = rel.body.trim().take(480)
-                                textSize = 12.5f
-                                setTextColor(colTextSecondary())
-                                setPadding(0, dp(6), 0, dp(6))
-                            })
-                        }
+                        if (rel.body.isNotBlank()) addReleaseBody(card, rel.body)
 
                         if (rel.assets.isNotEmpty()) {
                             for (asset in rel.assets) {
@@ -2456,7 +2684,6 @@ class MainActivity : Activity() {
                 row!!.addView(makeSpacer(dp(6)))
                 used += t.length + 4
             }
-            line("☆ ${o.optInt("stargazers_count")} stars   👁 ${o.optInt("subscribers_count")} watching   ⑂ ${o.optInt("forks_count")} forks", colTextSecondary())
         }
         repoInfo[repo.fullName]?.let { render(it) }
         io.execute {
@@ -2789,11 +3016,7 @@ class MainActivity : Activity() {
         })
 
         val pickBtn = makeGhostButton("Elegir archivo") {
-            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-            }
-            startActivityForResult(Intent.createChooser(intent, "Elegir archivo"), REQ_PICK_FILE)
+            launchFilePicker(REQ_PICK_FILE)
         }
         card.addView(pickBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             bottomMargin = dp(8)
@@ -2829,8 +3052,8 @@ class MainActivity : Activity() {
 
         val uploadBtn = makePrimaryButton("Subir al repositorio") {
             val uri = pickedUri
-            val targetPath = "GitLite.zip"
-            val buildBranch = "build"
+            val targetPath = pickedName
+            val buildBranch = repo.defaultBranch
             val msg = commitEt.text.toString().trim()
             if (uri == null) {
                 uploadStatus.text = "Primero elige un archivo."
@@ -2845,10 +3068,12 @@ class MainActivity : Activity() {
                 try {
                     val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw RuntimeException("No se pudo leer el archivo")
-                    api.ensureBuildBranch(repo.owner, repo.name, repo.defaultBranch, buildBranch)
                     val existingSha = api.tryGetFileSha(repo.owner, repo.name, targetPath, buildBranch)
                     val knownRuns = try { api.listRuns(repo.owner, repo.name).map { it.id }.toSet() } catch (e: Exception) { emptySet<Long>() }
+                    val localSha = gitBlobSha(bytes)
                     api.putFile(repo.owner, repo.name, targetPath, buildBranch, msg, bytes, existingSha)
+                    val remoteSha = api.tryGetFileSha(repo.owner, repo.name, targetPath, buildBranch)
+                    if (remoteSha != localSha) throw RuntimeException("GitHub no confirmó el archivo nuevo. Intenta de nuevo.")
                     runOnUiThread {
                         expectRunUntil = System.currentTimeMillis() + 120_000L
                         pickedUri = null
@@ -2935,17 +3160,84 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // SHA de Git (blob) de un contenido, para comparar con lo que GitHub guardó
+    private fun gitBlobSha(bytes: ByteArray): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        md.update("blob ${bytes.size}\u0000".toByteArray())
+        md.update(bytes)
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    // ---- Selector de archivos propio: pregunta con qué app abrir, y opcionalmente la recuerda ----
+    private fun fileIntent(): Intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+    }
+
+    private fun fileApps(): List<android.content.pm.ResolveInfo> =
+        packageManager.queryIntentActivities(fileIntent(), 0)
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+
+    private fun startWithFileApp(pkg: String, requestCode: Int) {
+        startActivityForResult(fileIntent().setPackage(pkg), requestCode)
+    }
+
+    private fun launchFilePicker(requestCode: Int) {
+        val apps = fileApps()
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "No hay aplicaciones para abrir archivos", Toast.LENGTH_LONG).show()
+            return
+        }
+        val saved = prefs.filePickerPkg
+        if (saved.isNotEmpty() && apps.any { it.activityInfo.packageName == saved }) {
+            startWithFileApp(saved, requestCode)
+            return
+        }
+        val labels = apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Abrir archivo con")
+            .setItems(labels) { _, idx ->
+                val pkg = apps[idx].activityInfo.packageName
+                AlertDialog.Builder(this)
+                    .setTitle("¿Recordar esta app?")
+                    .setMessage(labels[idx])
+                    .setPositiveButton("Siempre") { _, _ ->
+                        prefs.filePickerPkg = pkg
+                        startWithFileApp(pkg, requestCode)
+                    }
+                    .setNegativeButton("Solo esta vez") { _, _ -> startWithFileApp(pkg, requestCode) }
+                    .show()
+            }
+            .show()
+    }
+
+    private fun savedFileAppLabel(): String? {
+        val pkg = prefs.filePickerPkg
+        if (pkg.isEmpty()) return null
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) { pkg }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val name = queryFileName(uri)
-            if (name != "GitLite.zip") {
-                Toast.makeText(this, "Solo se admite un archivo llamado GitLite.zip", Toast.LENGTH_LONG).show()
+            if (name == null || !name.endsWith(".zip", ignoreCase = true)) {
+                Toast.makeText(this, "Elige un archivo .zip", Toast.LENGTH_LONG).show()
             } else {
-                pickedUri = uri
-                pickedName = name
-                pickedInfoTv?.text = "Seleccionado: $pickedName"
+                // Copia el archivo a la carpeta privada de la app al instante (evita caché y archivos viejos)
+                val dst = File(cacheDir, "pending_upload.zip")
+                try {
+                    contentResolver.openInputStream(uri)?.use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+                    pickedUri = Uri.fromFile(dst)
+                    pickedName = name
+                    pickedInfoTv?.text = "Seleccionado: $pickedName (${dst.length() / 1024} KB)"
+                } catch (e: Exception) {
+                    Toast.makeText(this, "No se pudo leer el archivo: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
 
         } else if (requestCode == REQ_EDIT_FILE && resultCode == RESULT_OK) {

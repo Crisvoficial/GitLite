@@ -36,6 +36,11 @@ class Prefs(context: Context) {
         get() = sp.getString("target_lang", "es") ?: "es"
         set(value) = sp.edit().putString("target_lang", value).apply()
 
+    /** App elegida con "Siempre" para abrir archivos ("" = preguntar cada vez) */
+    var filePickerPkg: String
+        get() = sp.getString("file_picker_pkg", "") ?: ""
+        set(value) = sp.edit().putString("file_picker_pkg", value).apply()
+
     fun clearSession() {
         sp.edit()
             .remove("pat_token")

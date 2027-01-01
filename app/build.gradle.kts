@@ -11,8 +11,8 @@ android {
         applicationId = "com.gitlite.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "2.3.4"
+        versionCode = 32
+        versionName = "2.4.1"
     }
 
     // Firma fija: sin esto cada build de Actions usa una clave nueva y Android marca conflicto
